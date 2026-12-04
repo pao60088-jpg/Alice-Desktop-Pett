@@ -1,0 +1,294 @@
+<!doctype html>
+<html lang="th">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#171526">
+  <title>Alice Desktop Pet</title>
+  <style>
+    :root { color-scheme: dark; --panel: rgba(28,25,47,.88); --pink:#ff9fc9; --text:#fff7fc; }
+    * { box-sizing:border-box }
+    html, body { margin:0; width:100%; height:100%; overflow:hidden; font-family:system-ui,-apple-system,"Segoe UI",sans-serif; background:#171526; color:var(--text); }
+    #stage { position:fixed; inset:0; background:radial-gradient(ellipse at 50% 42%,#51405f 0%,#28243c 48%,#141321 100%); }
+    canvas { display:block; width:100%; height:100%; touch-action:none; }
+    .top { position:fixed; top:env(safe-area-inset-top,12px); left:12px; right:12px; display:flex; align-items:center; justify-content:space-between; gap:10px; pointer-events:none; z-index:10; }
+    .brand,.status { background:var(--panel); border:1px solid #ffffff20; backdrop-filter:blur(14px); box-shadow:0 10px 35px #0003; }
+    .brand { border-radius:18px; padding:10px 14px; font-weight:750; }
+    .brand span { color:var(--pink); }
+    .status { border-radius:999px; padding:8px 12px; font-size:12px; color:#f8ddec; }
+    #speech {
+      position:fixed; background:rgba(28,25,47,.95); border:1px solid #ff9fc955; border-radius:16px;
+      padding:12px 16px; max-width:260px; font-size:14px; line-height:1.45; color:#fff7fc;
+      box-shadow:0 8px 25px #0005; pointer-events:none; z-index:20; opacity:0; transform:translateY(8px);
+      transition:opacity .3s, transform .3s; backdrop-filter:blur(10px);
+    }
+    #speech.show { opacity:1; transform:translateY(0); }
+    #speech::after {
+      content:''; position:absolute; bottom:-8px; left:50%; transform:translateX(-50%);
+      border:8px solid transparent; border-top-color:rgba(28,25,47,.95);
+    }
+    #chat {
+      position:fixed; left:12px; right:12px; bottom:calc(12px + env(safe-area-inset-bottom,0px));
+      background:rgba(28,25,47,.96); border:1px solid #ffffff20; border-radius:22px; padding:14px;
+      z-index:30; backdrop-filter:blur(14px); display:none; flex-direction:column; max-height:50vh;
+    }
+    #chat.show { display:flex; }
+    #messages { flex:1; overflow-y:auto; margin-bottom:10px; font-size:14px; line-height:1.5; max-height:30vh; }
+    .msg { margin:6px 0; padding:8px 12px; border-radius:12px; max-width:85%; }
+    .msg.user { background:#ff9fc9; color:#28182a; margin-left:auto; }
+    .msg.alice { background:#ffffff17; color:#fff7fc; }
+    #inputRow { display:flex; gap:8px; }
+    #chatInput { flex:1; border:0; border-radius:14px; padding:12px 14px; background:#ffffff17; color:#fff7fc; font-size:15px; outline:none; }
+    #sendBtn, #closeBtn { border:0; border-radius:14px; padding:12px 16px; font-weight:750; font-size:14px; cursor:pointer; }
+    #sendBtn { background:linear-gradient(135deg,#ffc2df,#ff91c2); color:#28182a; }
+    #closeBtn { background:#ffffff17; color:#fff4fa; border:1px solid #ffffff24; }
+  </style>
+</head>
+<body>
+  <div id="stage"></div>
+  <div class="top">
+    <div class="brand">♡ <span>ALICE</span> Desktop Pet</div>
+    <div class="status" id="status">Alice กำลังเล่นอยู่เอง ♡</div>
+  </div>
+  <div id="speech"></div>
+  <div id="chat">
+    <div id="messages"></div>
+    <div id="inputRow">
+      <input id="chatInput" type="text" placeholder="พิมพ์คุยกับ Alice...">
+      <button id="sendBtn">ส่ง</button>
+      <button id="closeBtn">ปิด</button>
+    </div>
+  </div>
+  <script>
+    const canvas = document.createElement('canvas');
+    const stage = document.getElementById('stage');
+    stage.appendChild(canvas);
+    const ctx = canvas.getContext('2d');
+    const speechEl = document.getElementById('speech');
+    const statusEl = document.getElementById('status');
+    const chatEl = document.getElementById('chat');
+    const messagesEl = document.getElementById('messages');
+    const chatInput = document.getElementById('chatInput');
+    const sendBtn = document.getElementById('sendBtn');
+    const closeBtn = document.getElementById('closeBtn');
+
+    let W, H, dpr;
+    function resize() {
+      dpr = Math.min(devicePixelRatio || 1, 2);
+      W = innerWidth; H = innerHeight;
+      canvas.width = W * dpr; canvas.height = H * dpr;
+      canvas.style.width = W + 'px'; canvas.style.height = H + 'px';
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+    resize();
+    addEventListener('resize', resize);
+
+    const aliceImg = new Image();
+    aliceImg.src = 'alice.png';
+    let imgReady = false;
+    aliceImg.onload = () => imgReady = true;
+
+    let mode = 'idle';
+    let modeTimer = 0;
+    let time = 0;
+    let posX = W / 2;
+    let posY = H - 280;
+    let velX = 0;
+    let scale = 0.45;
+    let dragging = false;
+    let dragOffsetX = 0, dragOffsetY = 0;
+    let speechTimer = 0;
+    let nextSpeech = 8 + Math.random() * 10;
+    let chatOpen = false;
+    let bob = 0;
+
+    const questions = [
+      "วันนี้เป็นยังไงบ้างคะ? ♡",
+      "อยากให้ฉันทำอะไรไหม?",
+      "คุณกำลังทำอะไรอยู่เหรอ?",
+      "หิวข้าวหรือยังคะ?",
+      "วันนี้เรียนหนักไหม?",
+      "ฉันน่ารักไหม? ♡",
+      "พักผ่อนบ้างนะคะ",
+      "วันนี้มีความสุขไหม?",
+      "อยากให้ฉันเดินเล่นด้วยไหม?"
+    ];
+
+    const aliceReplies = [
+      "ได้เลยค่ะ! ♡",
+      "น่ารักจังเลยนะคะ",
+      "ฉันชอบคุยกับคุณมากเลย",
+      "มีอะไรให้ช่วยไหมคะ?",
+      "วันนี้ฉันมีความสุขมากค่ะ",
+      "คุณน่ารักเหมือนกันนะ ♡",
+      "เล่าให้ฟังอีกได้ไหม?",
+      "ฉันจะอยู่ตรงนี้กับคุณนะ",
+      "โอเคค่ะ เข้าใจแล้ว",
+      "อยากทำอะไรต่อดีคะ?"
+    ];
+
+    function showSpeech(text) {
+      speechEl.textContent = text;
+      speechEl.classList.add('show');
+      speechTimer = 4.5;
+      const bubbleX = Math.max(20, Math.min(W - 280, posX - 130));
+      const bubbleY = Math.max(80, posY - 160);
+      speechEl.style.left = bubbleX + 'px';
+      speechEl.style.top = bubbleY + 'px';
+    }
+
+    function hideSpeech() { speechEl.classList.remove('show'); }
+
+    function addMessage(text, who) {
+      const div = document.createElement('div');
+      div.className = 'msg ' + who;
+      div.textContent = text;
+      messagesEl.appendChild(div);
+      messagesEl.scrollTop = messagesEl.scrollHeight;
+    }
+
+    function openChat() {
+      chatOpen = true;
+      chatEl.classList.add('show');
+      statusEl.textContent = 'กำลังคุยกับ Alice ♡';
+      if (messagesEl.children.length === 0) addMessage("สวัสดีค่ะ! วันนี้เป็นยังไงบ้าง? ♡", "alice");
+      setTimeout(() => chatInput.focus(), 100);
+    }
+
+    function closeChat() {
+      chatOpen = false;
+      chatEl.classList.remove('show');
+      statusEl.textContent = 'Alice กำลังเล่นอยู่เอง ♡';
+    }
+
+    function sendMessage() {
+      const text = chatInput.value.trim();
+      if (!text) return;
+      addMessage(text, "user");
+      chatInput.value = "";
+      setTimeout(() => {
+        const reply = aliceReplies[Math.floor(Math.random() * aliceReplies.length)];
+        addMessage(reply, "alice");
+      }, 600 + Math.random() * 800);
+    }
+
+    sendBtn.onclick = sendMessage;
+    closeBtn.onclick = closeChat;
+    chatInput.onkeydown = e => { if (e.key === 'Enter') sendMessage(); };
+
+    function setMode(newMode, duration) {
+      mode = newMode;
+      modeTimer = duration;
+      if (!chatOpen) {
+        if (newMode === 'idle') statusEl.textContent = 'Alice ยืนเล่นอยู่เอง ♡';
+        else if (newMode === 'walk') statusEl.textContent = 'Alice กำลังเดินเล่น ♡';
+        else if (newMode === 'greet') statusEl.textContent = 'Alice ทักทายเอง ♡';
+      }
+    }
+
+    function update(dt) {
+      time += dt;
+      modeTimer -= dt;
+      nextSpeech -= dt;
+      if (speechTimer > 0) {
+        speechTimer -= dt;
+        if (speechTimer <= 0) hideSpeech();
+      }
+
+      if (!chatOpen && modeTimer <= 0) {
+        const r = Math.random();
+        if (r < 0.55) setMode('idle', 4 + Math.random() * 6);
+        else if (r < 0.85) setMode('walk', 3 + Math.random() * 4);
+        else setMode('greet', 2.2);
+      }
+
+      if (!chatOpen && nextSpeech <= 0 && speechTimer <= 0) {
+        showSpeech(questions[Math.floor(Math.random() * questions.length)]);
+        nextSpeech = 12 + Math.random() * 18;
+      }
+
+      bob = Math.sin(time * 2) * 6;
+
+      if (mode === 'walk' && !chatOpen) {
+        velX = Math.sin(time * 0.5) * 40;
+        posX += velX * dt;
+        if (posX < 100) { posX = 100; velX = Math.abs(velX); }
+        if (posX > W - 100) { posX = W - 100; velX = -Math.abs(velX); }
+      } else {
+        velX *= 0.9;
+      }
+    }
+
+    function draw() {
+      ctx.clearRect(0, 0, W, H);
+      if (!imgReady) {
+        ctx.fillStyle = '#fff7fc';
+        ctx.font = '16px system-ui';
+        ctx.textAlign = 'center';
+        ctx.fillText('กำลังโหลด Alice...', W/2, H/2);
+        return;
+      }
+
+      const w = aliceImg.width * scale;
+      const h = aliceImg.height * scale;
+      const x = posX - w / 2;
+      const y = posY - h + bob;
+
+      ctx.save();
+      ctx.translate(posX, y + h);
+      if (mode === 'walk') ctx.scale(velX > 0 ? 1 : -1, 1);
+      ctx.drawImage(aliceImg, -w/2, -h, w, h);
+      ctx.restore();
+
+      ctx.fillStyle = 'rgba(0,0,0,0.15)';
+      ctx.beginPath();
+      ctx.ellipse(posX, posY + 10, w * 0.3, 12, 0, 0, Math.PI*2);
+      ctx.fill();
+    }
+
+    function getPos(e) {
+      const t = e.touches ? e.touches[0] : e;
+      return { x: t.clientX, y: t.clientY };
+    }
+
+    let tapStart = 0;
+    canvas.addEventListener('pointerdown', e => {
+      const p = getPos(e);
+      const dx = p.x - posX, dy = p.y - (posY - 100);
+      if (Math.hypot(dx, dy) < 120) {
+        dragging = true;
+        dragOffsetX = posX - p.x;
+        dragOffsetY = posY - p.y;
+        canvas.setPointerCapture(e.pointerId);
+        velX = 0;
+        tapStart = Date.now();
+      }
+    });
+    canvas.addEventListener('pointermove', e => {
+      if (!dragging) return;
+      const p = getPos(e);
+      const moved = Math.hypot(p.x - (posX - dragOffsetX), p.y - (posY - dragOffsetY));
+      if (moved > 15) tapStart = 0;
+      posX = p.x + dragOffsetX;
+      posY = p.y + dragOffsetY;
+    });
+    canvas.addEventListener('pointerup', () => {
+      if (dragging && tapStart && Date.now() - tapStart < 250) openChat();
+      dragging = false;
+    });
+    canvas.addEventListener('pointercancel', () => dragging = false);
+
+    setMode('idle', 3);
+
+    let last = performance.now();
+    function loop(now) {
+      const dt = Math.min((now - last) / 1000, 0.05);
+      last = now;
+      if (!dragging) update(dt);
+      draw();
+      requestAnimationFrame(loop);
+    }
+    requestAnimationFrame(loop);
+  </script>
+</body>
+</html>
